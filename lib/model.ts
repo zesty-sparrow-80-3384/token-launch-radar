@@ -30,6 +30,13 @@
 // The eligible set is smaller than BOARD_SIZE in this snapshot, so the
 // board holds every eligible protocol instead of padding it with
 // exchanges, bridges or wrapped products, which are not farmable launches.
+//
+// Before the board is written the multiples are checked, not just
+// claimed: validateModel holds out each live-token protocol once (four
+// folds by slug order) and reports how well TVL x multiple predicts its
+// market cap, against TVL alone and the full formula. The result rides
+// with the data so the dashboard can show it, numbers and all — the
+// check is modest on this snapshot, and the page says so.
 
 export interface Proto {
   slug: string;
@@ -92,6 +99,7 @@ export interface RadarData {
     rows: number;
     live: number;
     note: string;
+    validation: ValidationResult | null;
   };
   rows: RadarRow[];
   live: LiveRow[];
@@ -202,6 +210,135 @@ export function categoryMultiples(snapshot: Snapshot): {
     out.set(category, ratios.length >= 3 ? clamp(median(ratios), 0.05, 0.8) : global);
   }
   return { multiples: out, global };
+}
+
+// ---------------------------------------------------------------- validation
+
+/**
+ * The out-of-sample check on the category multiples, run at build time
+ * from the same sealed snapshot. The live-token protocols in categories
+ * the board can use are split into four folds by slug order; each fold
+ * is held out once while the multiples are fitted on the other three.
+ * Predicted market cap is TVL x fitted multiple — and, for comparison,
+ * TVL alone and the full ranking formula. The check reports the error
+ * and the rank stability honestly, including the TVL-alone baseline,
+ * which the multiple does not beat on this snapshot.
+ */
+export interface ValidationMetrics {
+  /** Spearman rank correlation between predicted and actual market cap. */
+  spearman: number;
+  /** Median factor error: ten to the median absolute log10 error. */
+  medianFactorError: number;
+  /** Share of predictions within a factor of two of the real market cap. */
+  within2x: number;
+}
+
+export interface ValidationResult {
+  folds: number;
+  heldOut: number;
+  multiple: ValidationMetrics;
+  full: ValidationMetrics;
+  tvlOnly: ValidationMetrics;
+}
+
+/** Ranks with ties averaged, so equal values share one rank. */
+function rankValues(values: number[]): number[] {
+  const order = values.map((_, i) => i).sort((a, b) => values[a]! - values[b]!);
+  const ranks = new Array<number>(values.length).fill(0);
+  let i = 0;
+  while (i < order.length) {
+    let j = i;
+    while (j + 1 < order.length && values[order[j + 1]!] === values[order[i]!]) j++;
+    const avg = (i + j) / 2 + 1;
+    for (let k = i; k <= j; k++) ranks[order[k]!] = avg;
+    i = j + 1;
+  }
+  return ranks;
+}
+
+/** Spearman rank correlation between two lists of the same length. */
+function spearmanRank(xs: number[], ys: number[]): number {
+  const rx = rankValues(xs);
+  const ry = rankValues(ys);
+  const n = xs.length;
+  const mx = rx.reduce((a, b) => a + b, 0) / n;
+  const my = ry.reduce((a, b) => a + b, 0) / n;
+  let num = 0;
+  let dx = 0;
+  let dy = 0;
+  for (let i = 0; i < n; i++) {
+    num += (rx[i]! - mx) * (ry[i]! - my);
+    dx += (rx[i]! - mx) ** 2;
+    dy += (ry[i]! - my) ** 2;
+  }
+  return dx > 0 && dy > 0 ? num / Math.sqrt(dx * dy) : 0;
+}
+
+function round3(x: number): number {
+  return Math.round(x * 1000) / 1000;
+}
+
+/**
+ * Four-fold held-out validation of the category multiples. Returns null
+ * when the snapshot holds too few usable live-token protocols to split.
+ */
+export function validateModel(snapshot: Snapshot): ValidationResult | null {
+  const FOLDS = 4;
+  const usable = snapshot.protocols
+    .filter(
+      (p) =>
+        !isPreToken(p) &&
+        p.mcap_usd !== null &&
+        p.mcap_usd > 0 &&
+        p.tvl_usd > 0 &&
+        (p.category === null || !EXCLUDED_CATEGORIES.has(p.category)),
+    )
+    .sort((a, b) => (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0));
+  if (usable.length < FOLDS * 2) return null;
+  const predMultiple: number[] = [];
+  const predFull: number[] = [];
+  const predTvl: number[] = [];
+  const actual: number[] = [];
+  for (let fold = 0; fold < FOLDS; fold++) {
+    const train = usable.filter((_, i) => i % FOLDS !== fold);
+    const held = usable.filter((_, i) => i % FOLDS === fold);
+    const { multiples, global } = categoryMultiples({ ...snapshot, protocols: train });
+    for (const p of held) {
+      const multiple =
+        p.category !== null && multiples.has(p.category) ? multiples.get(p.category)! : global;
+      const age = ageDays(p, snapshot.as_of);
+      predMultiple.push(Math.max(1, p.tvl_usd * multiple));
+      predFull.push(
+        Math.max(
+          1,
+          p.tvl_usd *
+            multiple *
+            momentumMult(p.change_7d) *
+            maturityMult(age) *
+            breadthMult(p.chains),
+        ),
+      );
+      predTvl.push(p.tvl_usd);
+      actual.push(p.mcap_usd!);
+    }
+  }
+  const metrics = (pred: number[]): ValidationMetrics => {
+    const errs = pred.map((v, i) => Math.abs(Math.log10(v / actual[i]!)));
+    const within =
+      pred.filter((v, i) => v / actual[i]! >= 0.5 && v / actual[i]! <= 2).length / pred.length;
+    return {
+      spearman: round3(spearmanRank(pred, actual)),
+      medianFactorError: round3(Math.pow(10, median(errs))),
+      within2x: round3(within),
+    };
+  };
+  return {
+    folds: FOLDS,
+    heldOut: usable.length,
+    multiple: metrics(predMultiple),
+    full: metrics(predFull),
+    tvlOnly: metrics(predTvl),
+  };
 }
 
 /** Momentum: gains add half their size, declines subtract nine tenths. */
@@ -498,6 +635,7 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
       rows: board.length,
       live: live.length,
       note: 'Implied values are this entry\u2019s own claim from the sealed snapshot, never a prediction that a token will launch. A protocol is said to record no token, never that it has none.',
+      validation: validateModel(snapshot),
     },
     rows: picked,
     live,
