@@ -340,6 +340,38 @@ const CATEGORY_ACTIONS: Record<string, [string, string]> = {
     'Bridge ${capital} through ${name} on ${chain}',
     'Bridge a second, smaller amount on a different route',
   ],
+  'CDP Manager': [
+    'Open a managed vault through ${name} with ${capital} of collateral on ${chain}',
+    'Use its automation once: set a stop-loss or auto-repay rule on the vault',
+  ],
+  'Collateral Markets': [
+    'Deposit ${capital} of collateral through ${name} on ${chain}',
+    'Move a share of the collateral to a second market it supports',
+  ],
+  Payments: [
+    'Open a ${capital} payment channel through ${name} on ${chain}',
+    'Send a second, smaller payment through the channel within the month',
+  ],
+  'OTC Marketplace': [
+    'Place a ${capital} over-the-counter order through ${name} on ${chain}',
+    'Settle a second, smaller order with a different counterparty',
+  ],
+  'Governance Incentives': [
+    'Lock ${capital} through ${name} on ${chain} to earn governance incentives',
+    'Vote on one proposal while the position is locked',
+  ],
+  Insurance: [
+    'Buy ${capital} of cover through ${name} on ${chain}',
+    'Keep the cover active for the full term and renew it once',
+  ],
+  'Crypto Card Issuer': [
+    'Order ${name}\u2019s card and load it with ${capital} on ${chain}',
+    'Spend through the card twice in the first month',
+  ],
+  Indexes: [
+    'Buy ${capital} of ${name}\u2019s index token on ${chain}',
+    'Hold the index position and rebalance once when the index updates',
+  ],
 };
 
 const GENERIC_ACTIONS: [string, string] = [
