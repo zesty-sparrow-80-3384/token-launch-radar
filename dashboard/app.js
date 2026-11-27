@@ -47,14 +47,22 @@
       .replace(/"/g, '&quot;');
   }
 
+  // Why this rank, in one line: the model factors the row's own TVL and
+  // 7-day columns do not already show — the category multiple, how long
+  // the protocol has been tracked, and how many chains it runs on.
   function whyText(r) {
     var parts = [];
-    parts.push('TVL ' + money(r.tvl_usd));
-    parts.push('category multiple ' + r.multiple.toFixed(2));
-    if (r.change_7d !== null) parts.push('7-day ' + pct(r.change_7d));
+    parts.push('multiple ' + r.multiple.toFixed(2));
     parts.push(Math.round(r.age_days / 30) + ' months tracked');
     if (r.chains.length > 1) parts.push(r.chains.length + ' chains');
     return parts.join(' \u00b7 ');
+  }
+
+  // A chain list that stays readable: the first few, then a count.
+  // Some protocols run on forty chains; listing them all buries the dialog.
+  function chainList(chains) {
+    if (chains.length <= 6) return chains.join(', ');
+    return chains.slice(0, 6).join(', ') + ' +' + (chains.length - 6) + ' more';
   }
 
   function readHash() {
@@ -155,7 +163,7 @@
     detailTitle.textContent = r.name;
     var steps = r.farm_steps.map(function (s) { return '<li>' + esc(s) + '</li>'; }).join('');
     detailBody.innerHTML =
-      '<p>' + esc(r.category || 'No category recorded') + ' \u00b7 ' + esc(r.chains.join(', '))
+      '<p>' + esc(r.category || 'No category recorded') + ' \u00b7 ' + esc(chainList(r.chains))
       + ' \u00b7 records no token \u00b7 snapshot of ' + esc(meta.as_of) + '</p>'
       + '<h3>Why rank ' + r.rank + '</h3>'
       + '<dl>'
