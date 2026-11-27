@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Token Launch Radar — protocols that record no token, ranked</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="top">
+  <div class="wrap">
+    <p class="kicker">Token launch radar</p>
+    <h1>Protocols that record no token, ranked by what a launch would be worth</h1>
+    <p class="lede" id="metaLine">Loading the sealed snapshot&hellip;</p>
+  </div>
+</header>
+
+<main class="wrap">
+  <noscript><p class="noscript">This radar needs JavaScript: the board is rendered from the snapshot data in the page.</p></noscript>
+  <section class="model" aria-labelledby="modelTitle">
+    <h2 id="modelTitle">How the ranking is made</h2>
+    <p>Implied value = TVL &times; category multiple &times; momentum &times; maturity &times; breadth. The
+    category multiple is the median market-cap-to-TVL ratio of the live-token protocols in the same
+    category, computed from this snapshot &mdash; never a hardcoded list of names. Gains add half their
+    size; declines subtract nine tenths of theirs. Older protocols earn more; more chains earn a little
+    more. A protocol is said to <strong>record no token</strong>, never that it has none: its DefiLlama
+    record may simply not carry one.</p>
+  </section>
+
+  <section class="controls" aria-label="Board controls">
+    <div class="tabs" role="tablist" aria-label="Views">
+      <button type="button" id="tabBoard" role="tab" aria-selected="true">Pre-token board</button>
+      <button type="button" id="tabLive" role="tab" aria-selected="false">Already trading</button>
+    </div>
+    <div class="filters">
+      <label>Search
+        <input type="search" id="q" placeholder="Protocol name or slug" autocomplete="off">
+      </label>
+      <label>Category
+        <select id="cat">
+          <option value="">All categories</option>
+        </select>
+      </label>
+      <label>Sort by
+        <select id="sort">
+          <option value="value">Implied value</option>
+          <option value="tvl">TVL</option>
+          <option value="growth">7-day growth</option>
+          <option value="age">Age</option>
+          <option value="name">Name</option>
+        </select>
+      </label>
+    </div>
+  </section>
+
+  <p class="count" id="countLine" aria-live="polite"></p>
+
+  <section class="board" aria-label="Ranked board">
+    <table id="boardTable">
+      <thead>
+        <tr>
+          <th scope="col" class="num">Rank</th>
+          <th scope="col">Protocol</th>
+          <th scope="col">Category</th>
+          <th scope="col">Chains</th>
+          <th scope="col" class="num">TVL</th>
+          <th scope="col" class="num">7-day</th>
+          <th scope="col" class="num">Implied value</th>
+          <th scope="col">Why this rank</th>
+        </tr>
+      </thead>
+      <tbody id="boardBody"></tbody>
+    </table>
+    <div class="empty" id="emptyState" hidden>
+      <p><strong>No protocols match these filters.</strong></p>
+      <p>Try a different search or category.</p>
+      <button type="button" id="clearFilters">Clear search and filters</button>
+    </div>
+  </section>
+
+  <section class="live" id="liveSection" hidden aria-label="Protocols whose token already trades">
+    <table id="liveTable">
+      <thead>
+        <tr>
+          <th scope="col">Protocol</th>
+          <th scope="col">Category</th>
+          <th scope="col">Chains</th>
+          <th scope="col" class="num">TVL</th>
+          <th scope="col" class="num">Market cap</th>
+        </tr>
+      </thead>
+      <tbody id="liveBody"></tbody>
+    </table>
+  </section>
+
+  <footer class="foot">
+    <p id="footNote"></p>
+    <p>Data: DefiLlama public API, sealed snapshot of 14 November 2026. The board is this entry&rsquo;s
+    own claim from that snapshot, never a prediction that a token will launch, and never financial advice.
+    Farm steps are generic guidance for a reader who already uses on-chain apps; check every address and
+    contract yourself before sending funds.</p>
+  </footer>
+</main>
+
+<dialog id="detail" aria-labelledby="detailTitle">
+  <div class="dialog-head">
+    <h2 id="detailTitle"></h2>
+    <button type="button" id="closeDetail" aria-label="Close detail">Close</button>
+  </div>
+  <div id="detailBody"></div>
+</dialog>
+
+<script src="../data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
