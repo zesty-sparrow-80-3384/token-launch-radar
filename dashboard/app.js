@@ -232,6 +232,28 @@
     }
   });
 
+  // The held-out check, rendered from the numbers main.ts computed at
+  // build time. Nothing here is hardcoded: if the snapshot changed, the
+  // line would change with it. The multiple is reported next to TVL
+  // alone on purpose — the check is modest, and the page says so.
+  var validation = meta.validation;
+  var validationEl = document.getElementById('validationLine');
+  if (validation) {
+    validationEl.textContent =
+      'Out-of-sample check (' + validation.folds + ' folds, ' + validation.heldOut
+      + ' live-token protocols, each held out once): the category multiple predicts a held-out '
+      + 'market cap with median error ' + validation.multiple.medianFactorError.toFixed(1)
+      + '\u00d7, rank correlation ' + validation.multiple.spearman.toFixed(2) + ', '
+      + Math.round(validation.multiple.within2x * 100) + '% within 2\u00d7. TVL alone: median error '
+      + validation.tvlOnly.medianFactorError.toFixed(1) + '\u00d7, rank correlation '
+      + validation.tvlOnly.spearman.toFixed(2) + '. The full formula (with momentum, '
+      + 'maturity and breadth): median error ' + validation.full.medianFactorError.toFixed(1)
+      + '\u00d7, rank correlation ' + validation.full.spearman.toFixed(2) + '. The multiple is a '
+      + 'weak prior, not a price forecast \u2014 the board ranks by scale and category.';
+  } else {
+    validationEl.textContent = 'No held-out check: this snapshot holds too few live-token protocols to split.';
+  }
+
   document.getElementById('metaLine').textContent =
     'Snapshot of ' + meta.as_of + ' \u00b7 ' + meta.protocols + ' protocols tracked \u00b7 '
     + meta.watchlist + ' on the watchlist \u00b7 floor $' + (meta.floor_usd / 1e6).toFixed(0)
