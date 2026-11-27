@@ -1,0 +1,249 @@
+/* Token Launch Radar — dark radar-room page, flat colour, one spacing scale.
+   Tokens: --bg ink, --surface panel, --line border, --text, --muted,
+   --amber accent, --up green, --down red. Radius scale: 6px cards, 4px fields. */
+
+:root {
+  --bg: #0d1420;
+  --surface: #141d2e;
+  --surface2: #1a2536;
+  --line: #26334a;
+  --text: #eef1f4;
+  --muted: #9aa7b8;
+  --amber: #f0a832;
+  --amber-dim: #8a6420;
+  --up: #45bd7f;
+  --down: #e0655f;
+  --radius: 6px;
+  --radius-sm: 4px;
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-6: 1.5rem;
+  --space-8: 2rem;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+.wrap { max-width: 1100px; margin: 0 auto; padding: 0 var(--space-4); }
+
+/* Header */
+
+.top { background: var(--surface); border-bottom: 2px solid var(--amber); padding: var(--space-6) 0 var(--space-4); }
+.kicker {
+  margin: 0 0 var(--space-2);
+  color: var(--amber);
+  font-size: 0.8rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+.top h1 { margin: 0 0 var(--space-2); font-size: 1.6rem; line-height: 1.25; }
+.lede { margin: 0; color: var(--muted); font-size: 0.95rem; }
+
+/* Model explainer */
+
+.model {
+  margin: var(--space-6) 0 0;
+  padding: var(--space-4);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--amber);
+  border-radius: var(--radius);
+}
+.model h2 { margin: 0 0 var(--space-2); font-size: 1rem; }
+.model p { margin: 0; color: var(--muted); font-size: 0.9rem; }
+.model strong { color: var(--text); }
+
+/* Controls */
+
+.controls { margin-top: var(--space-6); }
+.tabs { display: flex; gap: var(--space-2); margin-bottom: var(--space-3); }
+.tabs button {
+  padding: var(--space-2) var(--space-4);
+  background: var(--surface);
+  color: var(--muted);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.tabs button[aria-selected="true"] {
+  background: var(--amber);
+  border-color: var(--amber);
+  color: #171207;
+}
+.filters { display: flex; flex-wrap: wrap; gap: var(--space-3); }
+.filters label {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  color: var(--muted);
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+.filters input,
+.filters select {
+  padding: var(--space-2) var(--space-3);
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  font: inherit;
+  min-width: 11rem;
+}
+.filters input:focus,
+.filters select:focus,
+button:focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
+
+.count { margin: var(--space-4) 0 var(--space-2); color: var(--muted); font-size: 0.9rem; }
+
+/* Board table */
+
+.board, .live { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; background: var(--surface); }
+th, td {
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+thead th {
+  color: var(--muted);
+  font-size: 0.75rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+tbody tr:hover { background: var(--surface2); }
+tbody tr:focus-within { background: var(--surface2); }
+.num { text-align: right; font-variant-numeric: tabular-nums; }
+td.num, td .money { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+.rank { font-weight: 700; color: var(--amber); }
+.name { font-weight: 600; }
+td small { display: block; color: var(--muted); font-weight: 400; font-size: 0.8rem; }
+.tag {
+  display: inline-block;
+  margin-left: var(--space-2);
+  padding: 0 var(--space-2);
+  background: var(--amber-dim);
+  color: #ffe1a1;
+  border-radius: var(--radius-sm);
+  font-size: 0.7rem;
+  font-weight: 700;
+  vertical-align: 1px;
+}
+.up { color: var(--up); }
+.down { color: var(--down); }
+.why { color: var(--muted); font-size: 0.85rem; max-width: 22rem; }
+.rowlink {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--text);
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-color: var(--amber);
+  text-underline-offset: 3px;
+}
+
+/* Empty state */
+
+.noscript {
+  margin: var(--space-6) 0 0;
+  padding: var(--space-4);
+  background: var(--surface);
+  border: 1px solid var(--amber);
+  border-radius: var(--radius);
+  color: var(--text);
+}
+
+.empty {
+  padding: var(--space-8) var(--space-4);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  text-align: center;
+}
+.empty p { margin: 0 0 var(--space-2); color: var(--muted); }
+.empty p strong { color: var(--text); }
+.empty button {
+  margin-top: var(--space-2);
+  padding: var(--space-2) var(--space-4);
+  background: var(--amber);
+  border: 0;
+  border-radius: var(--radius);
+  color: #171207;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+/* Detail dialog */
+
+dialog {
+  width: min(680px, calc(100vw - 2rem));
+  padding: 0;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+dialog::backdrop { background: rgba(4, 8, 14, 0.72); }
+.dialog-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border-bottom: 1px solid var(--line);
+}
+.dialog-head h2 { margin: 0; font-size: 1.2rem; }
+.dialog-head button {
+  padding: var(--space-1) var(--space-3);
+  background: var(--surface2);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  font: inherit;
+  cursor: pointer;
+}
+#detailBody { padding: var(--space-4); }
+#detailBody h3 { margin: var(--space-4) 0 var(--space-2); font-size: 0.95rem; }
+#detailBody h3:first-child { margin-top: 0; }
+#detailBody p { margin: 0 0 var(--space-2); color: var(--muted); font-size: 0.9rem; }
+#detailBody dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: var(--space-1) var(--space-4);
+  margin: 0 0 var(--space-2);
+  font-size: 0.9rem;
+}
+#detailBody dt { color: var(--muted); }
+#detailBody dd { margin: 0; font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; text-align: right; }
+#detailBody ol { margin: 0; padding-left: 1.25rem; }
+#detailBody li { margin-bottom: var(--space-2); font-size: 0.9rem; }
+
+/* Footer */
+
+.foot { margin: var(--space-8) 0 var(--space-6); color: var(--muted); font-size: 0.85rem; }
+.foot p { margin: 0 0 var(--space-2); }
+
+@media (max-width: 640px) {
+  .top h1 { font-size: 1.3rem; }
+  .filters label, .filters input, .filters select { width: 100%; min-width: 0; }
+  .why { max-width: none; }
+}
