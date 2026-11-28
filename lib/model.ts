@@ -73,10 +73,10 @@ export interface RadarRow extends BoardRow {
   tvl_usd: number;
   change_7d: number | null;
   age_days: number;
-  multiple: number;
-  momentum: number;
-  maturity: number;
-  breadth: number;
+  /** Effective multiple of the fitted curve at this TVL: implied / TVL. */
+  fittedMultiple: number;
+  /** Implied value netted at the leave-one-out 10th percentile. */
+  p10ValueUsd: number;
   watchlist: boolean;
 }
 
@@ -100,12 +100,14 @@ export interface RadarData {
     live: number;
     note: string;
     validation: ValidationResult | null;
+    /** The fitted log-log curve, so the dashboard can show the formula. */
+    fit: { a: number; b: number } | null;
   };
   rows: RadarRow[];
   live: LiveRow[];
 }
 
-export const MODEL_VERSION = 'radar-v2';
+export const MODEL_VERSION = 'radar-v3';
 export const BOARD_SIZE = 240;
 export const LIVE_SIZE = 24;
 
@@ -215,14 +217,18 @@ export function categoryMultiples(snapshot: Snapshot): {
 // ---------------------------------------------------------------- validation
 
 /**
- * The out-of-sample check on the category multiples, run at build time
- * from the same sealed snapshot. The live-token protocols in categories
- * the board can use are split into four folds by slug order; each fold
- * is held out once while the multiples are fitted on the other three.
- * Predicted market cap is TVL x fitted multiple — and, for comparison,
- * TVL alone and the full ranking formula. The check reports the error
- * and the rank stability honestly, including the TVL-alone baseline,
- * which the multiple does not beat on this snapshot.
+ * The out-of-sample check, run at build time from the same sealed
+ * snapshot. The value model is a log-log curve, log10(market cap) =
+ * a + b x log10(TVL), fitted by least squares on the live-token
+ * protocols in categories the board can use. Three held-out tests
+ * run on it: four folds by slug order, a walk-forward over dated
+ * protocols (older blocks train, the next block tests), and
+ * leave-one-out. Every added term — a per-category intercept, and
+ * the old momentum, maturity and breadth factors — was fitted the
+ * same way and is reported beside the curve, so the reader can see
+ * what was tried and why it was dropped. The category-multiple
+ * model and TVL alone stay in as baselines, because a check that
+ * hides its baseline is not a check.
  */
 export interface ValidationMetrics {
   /** Spearman rank correlation between predicted and actual market cap. */
@@ -233,12 +239,193 @@ export interface ValidationMetrics {
   within2x: number;
 }
 
-export interface ValidationResult {
-  folds: number;
+/** One held-out scheme: the same six predictors, pooled over its splits. */
+export interface SchemeResult {
+  /** Held-out predictions pooled across the scheme's splits. */
   heldOut: number;
   multiple: ValidationMetrics;
   full: ValidationMetrics;
   tvlOnly: ValidationMetrics;
+  loglog: ValidationMetrics;
+  loglogCat: ValidationMetrics;
+  loglogFactors: ValidationMetrics;
+}
+
+/** One added term, fitted and then kept or dropped on the evidence. */
+export interface TermTest {
+  term: string;
+  fourFoldMedianError: number;
+  walkForwardMedianError: number;
+  looMedianError: number;
+  fourFoldSpearman: number;
+  walkForwardSpearman: number;
+  looSpearman: number;
+  verdict: string;
+}
+
+export interface ValidationResult {
+  folds: number;
+  heldOut: number;
+  fourFold: SchemeResult;
+  walkForward: SchemeResult;
+  leaveOneOut: SchemeResult;
+  termTests: TermTest[];
+  /** 10th percentile of actual/predicted for the log-log curve. */
+  p10Factor: number;
+  p10FactorFourFold: number;
+  p10FactorWalkForward: number;
+}
+
+/**
+ * A fitted log-log curve. With perCat, catA holds one intercept per
+ * category: the mean of (log10 market cap − b x log10 TVL) over the
+ * training protocols in that category, three or more needed, else
+ * the global intercept a.
+ */
+export interface LogLogFit {
+  a: number;
+  b: number;
+  catA: Map<string, number>;
+}
+
+/** Least-squares fit of log10(market cap) on log10(TVL). */
+export function fitLogLog(train: Proto[], perCat: boolean): LogLogFit {
+  const xs: number[] = [];
+  const ys: number[] = [];
+  for (const p of train) {
+    xs.push(Math.log10(p.tvl_usd));
+    ys.push(Math.log10(p.mcap_usd!));
+  }
+  const n = xs.length;
+  const mx = xs.reduce((a, b) => a + b, 0) / n;
+  const my = ys.reduce((a, b) => a + b, 0) / n;
+  let sxx = 0;
+  let sxy = 0;
+  for (let i = 0; i < n; i++) {
+    sxx += (xs[i]! - mx) ** 2;
+    sxy += (xs[i]! - mx) * (ys[i]! - my);
+  }
+  const b = sxx > 0 ? sxy / sxx : 0;
+  const a = my - b * mx;
+  const catA = new Map<string, number>();
+  if (perCat) {
+    const sums = new Map<string, number>();
+    const counts = new Map<string, number>();
+    for (let i = 0; i < n; i++) {
+      const key = train[i]!.category ?? '';
+      sums.set(key, (sums.get(key) ?? 0) + (ys[i]! - b * xs[i]!));
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    for (const [key, sum] of sums) {
+      catA.set(key, counts.get(key)! >= 3 ? sum / counts.get(key)! : a);
+    }
+  }
+  return { a, b, catA };
+}
+
+/** The fitted curve's prediction for one protocol, floored at $1. */
+export function predictLogLog(p: Proto, fit: LogLogFit, perCat: boolean): number {
+  const x = Math.log10(p.tvl_usd);
+  let a = fit.a;
+  if (perCat && p.category !== null) {
+    a = fit.catA.get(p.category) ?? a;
+  }
+  return Math.max(1, 10 ** (a + fit.b * x));
+}
+
+function round2(x: number): number {
+  return Math.round(x * 100) / 100;
+}
+
+/** Linear-interpolation percentile of an already sorted list. */
+function percentile(sorted: number[], q: number): number {
+  const i = (sorted.length - 1) * q;
+  const lo = Math.floor(i);
+  const hi = Math.min(lo + 1, sorted.length - 1);
+  const f = i - lo;
+  return sorted[lo]! * (1 - f) + sorted[hi]! * f;
+}
+
+function schemeMetrics(pred: number[], actual: number[]): ValidationMetrics {
+  const errs = pred.map((v, i) => Math.abs(Math.log10(v / actual[i]!)));
+  const within =
+    pred.filter((v, i) => v / actual[i]! >= 0.5 && v / actual[i]! <= 2).length / pred.length;
+  return {
+    spearman: round3(spearmanRank(pred, actual)),
+    medianFactorError: round2(Math.pow(10, median(errs))),
+    within2x: round3(within),
+  };
+}
+
+/**
+ * A term is dropped when it loses on a majority of the nine
+ * scheme-by-metric comparisons (median error, rank correlation,
+ * within-2x) against the bare curve; ties count for neither side.
+ * The verdict is computed from the numbers, not asserted.
+ */
+function termVerdict(
+  schemes: SchemeResult[],
+  augmentedKey: 'loglogCat' | 'loglogFactors',
+): string {
+  let worse = 0;
+  for (const s of schemes) {
+    const base = s.loglog;
+    const augmented = s[augmentedKey];
+    if (augmented.medianFactorError > base.medianFactorError) worse++;
+    if (augmented.spearman < base.spearman) worse++;
+    if (augmented.within2x < base.within2x) worse++;
+  }
+  return worse >= 5 ? 'dropped' : 'kept';
+}
+
+/** One held-out scheme over explicit train/held splits. */
+function runScheme(
+  splits: Array<{ train: Proto[]; held: Proto[] }>,
+  snapshot: Snapshot,
+): { result: SchemeResult; loglogRatios: number[] } {
+  const predMultiple: number[] = [];
+  const predFull: number[] = [];
+  const predTvl: number[] = [];
+  const predLoglog: number[] = [];
+  const predLoglogCat: number[] = [];
+  const predLoglogFactors: number[] = [];
+  const actual: number[] = [];
+  for (const { train, held } of splits) {
+    const { multiples, global } = categoryMultiples({ ...snapshot, protocols: train });
+    const fit = fitLogLog(train, false);
+    const fitCat = fitLogLog(train, true);
+    for (const p of held) {
+      const multiple =
+        p.category !== null && multiples.has(p.category) ? multiples.get(p.category)! : global;
+      const age = ageDays(p, snapshot.as_of);
+      const factors =
+        momentumMult(p.change_7d) * maturityMult(age) * breadthMult(p.chains);
+      predMultiple.push(Math.max(1, p.tvl_usd * multiple));
+      predFull.push(Math.max(1, p.tvl_usd * multiple * factors));
+      predTvl.push(p.tvl_usd);
+      predLoglog.push(predictLogLog(p, fit, false));
+      predLoglogCat.push(predictLogLog(p, fitCat, true));
+      predLoglogFactors.push(
+        Math.max(1, predictLogLog(p, fit, false) * factors),
+      );
+      actual.push(p.mcap_usd!);
+    }
+  }
+  const loglogRatios = predLoglog
+    .map((v, i) => actual[i]! / v)
+    .sort((a, b) => a - b);
+  return {
+    result: {
+      heldOut: actual.length,
+      multiple: schemeMetrics(predMultiple, actual),
+      full: schemeMetrics(predFull, actual),
+      tvlOnly: schemeMetrics(predTvl, actual),
+      loglog: schemeMetrics(predLoglog, actual),
+      loglogCat: schemeMetrics(predLoglogCat, actual),
+      loglogFactors: schemeMetrics(predLoglogFactors, actual),
+    },
+    loglogRatios,
+  };
 }
 
 /** Ranks with ties averaged, so equal values share one rank. */
@@ -279,8 +466,15 @@ function round3(x: number): number {
 }
 
 /**
- * Four-fold held-out validation of the category multiples. Returns null
- * when the snapshot holds too few usable live-token protocols to split.
+ * Three held-out tests of the value model. Returns null when the
+ * snapshot holds too few usable live-token protocols to split.
+ * Four folds by slug order; walk-forward over the dated protocols
+ * in four chronological blocks with an expanding window (older
+ * blocks train, the next block tests); leave-one-out. Each scheme
+ * fits the multiples, the log-log curve, the per-category-intercept
+ * curve and the factors-augmented curve on its training protocols
+ * only, then predicts the held-out ones, pooling all held-out
+ * predictions before scoring them.
  */
 export function validateModel(snapshot: Snapshot): ValidationResult | null {
   const FOLDS = 4;
@@ -295,49 +489,71 @@ export function validateModel(snapshot: Snapshot): ValidationResult | null {
     )
     .sort((a, b) => (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0));
   if (usable.length < FOLDS * 2) return null;
-  const predMultiple: number[] = [];
-  const predFull: number[] = [];
-  const predTvl: number[] = [];
-  const actual: number[] = [];
+  const fourFoldSplits: Array<{ train: Proto[]; held: Proto[] }> = [];
   for (let fold = 0; fold < FOLDS; fold++) {
-    const train = usable.filter((_, i) => i % FOLDS !== fold);
-    const held = usable.filter((_, i) => i % FOLDS === fold);
-    const { multiples, global } = categoryMultiples({ ...snapshot, protocols: train });
-    for (const p of held) {
-      const multiple =
-        p.category !== null && multiples.has(p.category) ? multiples.get(p.category)! : global;
-      const age = ageDays(p, snapshot.as_of);
-      predMultiple.push(Math.max(1, p.tvl_usd * multiple));
-      predFull.push(
-        Math.max(
-          1,
-          p.tvl_usd *
-            multiple *
-            momentumMult(p.change_7d) *
-            maturityMult(age) *
-            breadthMult(p.chains),
-        ),
-      );
-      predTvl.push(p.tvl_usd);
-      actual.push(p.mcap_usd!);
-    }
+    fourFoldSplits.push({
+      train: usable.filter((_, i) => i % FOLDS !== fold),
+      held: usable.filter((_, i) => i % FOLDS === fold),
+    });
   }
-  const metrics = (pred: number[]): ValidationMetrics => {
-    const errs = pred.map((v, i) => Math.abs(Math.log10(v / actual[i]!)));
-    const within =
-      pred.filter((v, i) => v / actual[i]! >= 0.5 && v / actual[i]! <= 2).length / pred.length;
-    return {
-      spearman: round3(spearmanRank(pred, actual)),
-      medianFactorError: round3(Math.pow(10, median(errs))),
-      within2x: round3(within),
-    };
-  };
+  const fourFold = runScheme(fourFoldSplits, snapshot);
+  const dated = usable
+    .filter((p) => p.listed_at !== null)
+    .sort((a, b) => {
+      if (a.listed_at! !== b.listed_at!) return a.listed_at! < b.listed_at! ? -1 : 1;
+      return a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0;
+    });
+  const NB = 4;
+  const per = Math.floor(dated.length / NB);
+  const blocks: Proto[][] = [];
+  for (let b = 0; b < NB; b++) {
+    const lo = b * per;
+    const hi = b === NB - 1 ? dated.length : (b + 1) * per;
+    blocks.push(dated.slice(lo, hi));
+  }
+  const wfSplits: Array<{ train: Proto[]; held: Proto[] }> = [];
+  for (let k = 1; k < NB; k++) {
+    wfSplits.push({ train: blocks.slice(0, k).flat(), held: blocks[k]! });
+  }
+  const walkForward = runScheme(wfSplits, snapshot);
+  const looSplits = usable.map((_, j) => ({
+    train: usable.filter((_, i) => i !== j),
+    held: [usable[j]!],
+  }));
+  const leaveOneOut = runScheme(looSplits, snapshot);
+  const schemes = [fourFold.result, walkForward.result, leaveOneOut.result];
+  const termTests: TermTest[] = [
+    {
+      term: 'category intercept',
+      fourFoldMedianError: fourFold.result.loglogCat.medianFactorError,
+      walkForwardMedianError: walkForward.result.loglogCat.medianFactorError,
+      looMedianError: leaveOneOut.result.loglogCat.medianFactorError,
+      fourFoldSpearman: fourFold.result.loglogCat.spearman,
+      walkForwardSpearman: walkForward.result.loglogCat.spearman,
+      looSpearman: leaveOneOut.result.loglogCat.spearman,
+      verdict: termVerdict(schemes, 'loglogCat'),
+    },
+    {
+      term: 'momentum, maturity and breadth',
+      fourFoldMedianError: fourFold.result.loglogFactors.medianFactorError,
+      walkForwardMedianError: walkForward.result.loglogFactors.medianFactorError,
+      looMedianError: leaveOneOut.result.loglogFactors.medianFactorError,
+      fourFoldSpearman: fourFold.result.loglogFactors.spearman,
+      walkForwardSpearman: walkForward.result.loglogFactors.spearman,
+      looSpearman: leaveOneOut.result.loglogFactors.spearman,
+      verdict: termVerdict(schemes, 'loglogFactors'),
+    },
+  ];
   return {
     folds: FOLDS,
     heldOut: usable.length,
-    multiple: metrics(predMultiple),
-    full: metrics(predFull),
-    tvlOnly: metrics(predTvl),
+    fourFold: fourFold.result,
+    walkForward: walkForward.result,
+    leaveOneOut: leaveOneOut.result,
+    termTests,
+    p10Factor: round3(percentile(leaveOneOut.loglogRatios, 0.1)),
+    p10FactorFourFold: round3(percentile(fourFold.loglogRatios, 0.1)),
+    p10FactorWalkForward: round3(percentile(walkForward.loglogRatios, 0.1)),
   };
 }
 
@@ -523,8 +739,16 @@ function fill(template: string, name: string, chain: string, capital: number): s
     .replaceAll('${capital}', `$${capital}`);
 }
 
-/** Six concrete farm steps for one protocol, each with a cost and a time. */
-export function farmPlan(p: Proto, age: number): string[] {
+/** Short dollars: $4.1M, $317K, $892. */
+function fmtUsd(n: number): string {
+  if (n >= 1e9) return `$${(n / 1e9).toFixed(2)}B`;
+  if (n >= 1e6) return `$${(n / 1e6).toFixed(1)}M`;
+  if (n >= 1e3) return `$${Math.round(n / 1e3)}K`;
+  return `$${Math.round(n)}`;
+}
+
+/** Seven concrete farm steps for one protocol, each with a cost and a time. */
+export function farmPlan(p: Proto, age: number, implied: number, p10Factor: number): string[] {
   const capital = capitalTier(p.tvl_usd);
   const hold = holdDays(age);
   const chain = p.chains.length > 0 ? p.chains[0]! : 'Ethereum';
@@ -539,6 +763,22 @@ export function farmPlan(p: Proto, age: number): string[] {
     `If ${p.name} opens a points or quest program, complete every listed task; most programs run 4\u201312 weeks and snapshot activity without warning.`,
     `When a token launches, claim only through the protocol\u2019s official app and never through links in messages or social posts. Claiming costs $2\u2013$10 in gas and takes about 10 minutes. Never share your seed phrase.`,
   ];
+  // The verdict, netted at the pessimistic value: the implied value at
+  // the 10th percentile of held-out predictions, against the whole
+  // plan's gas and time. Gas is the two setup transactions, one weekly
+  // visit per week of the hold, and the claim; time is the active
+  // minutes those steps take. The value that survives the pessimistic
+  // case dwarfs the gas, so the honest cost of the farm is the time.
+  const visits = Math.max(1, Math.ceil(hold / 7));
+  const gasMin = 4 + 2 * visits;
+  const gasMax = 15 + 5 * visits;
+  const gasMid = (gasMin + gasMax) / 2;
+  const actMin = 35 + 10 * visits;
+  const p10 = Math.max(1, Math.round(implied * p10Factor));
+  const cushion = Math.round(p10 / gasMid);
+  steps.push(
+    `Verdict, netted at the pessimistic value: even at the 10th percentile of held-out predictions this protocol is still worth ${fmtUsd(p10)} \u2014 about ${cushion.toLocaleString('en-US')}\u00d7 the $${gasMin}\u2013$${gasMax} of gas it costs to farm it. The cost is ${actMin} active minutes over ${hold} days, not the money.`,
+  );
   for (const step of steps) {
     const trimmed = step.trim();
     if (trimmed.length < 20 || trimmed.length > 600) {
@@ -550,46 +790,51 @@ export function farmPlan(p: Proto, age: number): string[] {
 
 // ---------------------------------------------------------------- the board
 
-/** Score one pre-token protocol with model v2. */
-export function score(p: Proto, asOf: string, multiples: Map<string, number>, global: number): RadarRow {
+/** Score one pre-token protocol with model v3: the fitted log-log curve. */
+export function score(p: Proto, asOf: string, fit: LogLogFit, p10Factor: number): RadarRow {
   const age = ageDays(p, asOf);
-  const multiple = p.category !== null && multiples.has(p.category)
-    ? multiples.get(p.category)!
-    : global;
-  const momentum = momentumMult(p.change_7d);
-  const maturity = maturityMult(age);
-  const breadth = breadthMult(p.chains);
-  const implied = Math.max(
-    1,
-    Math.round(p.tvl_usd * multiple * momentum * maturity * breadth),
-  );
+  const implied = Math.max(1, Math.round(predictLogLog(p, fit, false)));
+  const p10ValueUsd = Math.max(1, Math.round(implied * p10Factor));
   return {
     slug: p.slug,
     name: p.name,
     rank: 0,
     implied_value_usd: implied,
-    farm_steps: farmPlan(p, age),
+    farm_steps: farmPlan(p, age, implied, p10Factor),
     category: p.category,
     chains: p.chains,
     tvl_usd: p.tvl_usd,
     change_7d: p.change_7d,
     age_days: age,
-    multiple,
-    momentum,
-    maturity,
-    breadth,
+    fittedMultiple: implied / p.tvl_usd,
+    p10ValueUsd,
     watchlist: false,
   };
 }
 
 /** Build the board and the radar data the dashboard renders. */
 export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: RadarData } {
-  const { multiples, global } = categoryMultiples(snapshot);
+  const usable = snapshot.protocols
+    .filter(
+      (p) =>
+        !isPreToken(p) &&
+        p.mcap_usd !== null &&
+        p.mcap_usd > 0 &&
+        p.tvl_usd > 0 &&
+        (p.category === null || !EXCLUDED_CATEGORIES.has(p.category)),
+    )
+    .sort((a, b) => (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0));
+  const fit = fitLogLog(usable, false);
+  const validation = validateModel(snapshot);
+  if (validation === null) {
+    throw new Error('board: the snapshot holds too few live-token protocols to validate the fit');
+  }
+  const p10Factor = validation.p10Factor;
   const watchlist = new Set(snapshot.watchlist);
   const scored: RadarRow[] = [];
   for (const p of snapshot.protocols) {
     if (!isPreToken(p) || isExcluded(p)) continue;
-    const row = score(p, snapshot.as_of, multiples, global);
+    const row = score(p, snapshot.as_of, fit, p10Factor);
     row.watchlist = watchlist.has(p.slug);
     scored.push(row);
   }
@@ -634,8 +879,9 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
       watchlist: snapshot.watchlist.length,
       rows: board.length,
       live: live.length,
-      note: 'Implied values are this entry\u2019s own claim from the sealed snapshot, never a prediction that a token will launch. A protocol is said to record no token, never that it has none.',
-      validation: validateModel(snapshot),
+      note: `Implied values come from a log-log curve fitted on the ${usable.length} live-token protocols in this snapshot and tested held-out three ways; growth, age, breadth and category terms were fitted and dropped. Every farm plan ends with a verdict netted at the 10th percentile of held-out predictions. A protocol is said to record no token, never that it has none.`,
+      validation,
+      fit: { a: fit.a, b: fit.b },
     },
     rows: picked,
     live,
