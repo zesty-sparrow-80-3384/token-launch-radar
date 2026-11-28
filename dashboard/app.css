@@ -197,6 +197,7 @@ td small { display: block; color: var(--muted); font-weight: 400; font-size: 0.8
 dialog {
   width: min(680px, calc(100vw - 2rem));
   max-height: calc(100vh - 2rem);
+  overflow: auto;
   padding: 0;
   background: var(--surface);
   color: var(--text);
