@@ -47,14 +47,14 @@
       .replace(/"/g, '&quot;');
   }
 
-  // Why this rank, in one line: the model factors the row's own TVL and
-  // 7-day columns do not already show — the category multiple, how long
-  // the protocol has been tracked, and how many chains it runs on.
+  // Why this rank, in one line: the two numbers the fitted curve
+  // actually ranks on — the curve's effective multiple at this TVL,
+  // and the value netted at the 10th percentile of held-out
+  // predictions. Age and chain count no longer drive the rank.
   function whyText(r) {
     var parts = [];
-    parts.push('multiple ' + r.multiple.toFixed(2));
-    parts.push(Math.round(r.age_days / 30) + ' months tracked');
-    if (r.chains.length > 1) parts.push(r.chains.length + ' chains');
+    parts.push('curve multiple ' + r.fittedMultiple.toFixed(3));
+    parts.push('P10 ' + money(r.p10ValueUsd));
     return parts.join(' \u00b7 ');
   }
 
@@ -169,13 +169,14 @@
       + '<dl>'
       + '<dt>Implied value</dt><dd>' + money(r.implied_value_usd) + '</dd>'
       + '<dt>TVL</dt><dd>' + money(r.tvl_usd) + '</dd>'
-      + '<dt>Category multiple</dt><dd>' + r.multiple.toFixed(2) + '</dd>'
-      + '<dt>7-day change</dt><dd>' + pct(r.change_7d) + ' (momentum ' + r.momentum.toFixed(2) + ')</dd>'
-      + '<dt>Tracked for</dt><dd>' + r.age_days + ' days (maturity ' + r.maturity.toFixed(2) + ')</dd>'
-      + '<dt>Chains</dt><dd>' + r.chains.length + ' (breadth ' + r.breadth.toFixed(2) + ')</dd>'
+      + '<dt>Curve multiple</dt><dd>' + r.fittedMultiple.toFixed(3) + ' (fitted, not a category table)</dd>'
+      + '<dt>P10 value</dt><dd>' + money(r.p10ValueUsd) + ' (10th percentile of held-out predictions)</dd>'
+      + '<dt>7-day change</dt><dd>' + pct(r.change_7d) + '</dd>'
+      + '<dt>Tracked for</dt><dd>' + r.age_days + ' days</dd>'
+      + '<dt>Chains</dt><dd>' + r.chains.length + '</dd>'
       + '</dl>'
-      + '<p>Implied value = TVL &times; ' + r.multiple.toFixed(2) + ' &times; ' + r.momentum.toFixed(2)
-      + ' &times; ' + r.maturity.toFixed(2) + ' &times; ' + r.breadth.toFixed(2) + '.</p>'
+      + '<p>Implied value = 10<sup>' + meta.fit.a.toFixed(4) + ' + ' + meta.fit.b.toFixed(4)
+      + ' &times; log10 TVL</sup>.</p>'
       + '<h3>How to farm it</h3><ol>' + steps + '</ol>';
     if (!dialog.open) dialog.showModal();
     document.getElementById('closeDetail').focus();
@@ -234,22 +235,43 @@
 
   // The held-out check, rendered from the numbers main.ts computed at
   // build time. Nothing here is hardcoded: if the snapshot changed, the
-  // line would change with it. The multiple is reported next to TVL
-  // alone on purpose — the check is modest, and the page says so.
+  // line would change with it. The fitted curve is reported next to TVL
+  // alone and the old category-multiple model on purpose — the check is
+  // modest, and the page says so.
   var validation = meta.validation;
   var validationEl = document.getElementById('validationLine');
   if (validation) {
+    var fourFold = validation.fourFold;
+    var walkForward = validation.walkForward;
+    var leaveOneOut = validation.leaveOneOut;
     validationEl.textContent =
-      'Out-of-sample check (' + validation.folds + ' folds, ' + validation.heldOut
-      + ' live-token protocols, each held out once): the category multiple predicts a held-out '
-      + 'market cap with median error ' + validation.multiple.medianFactorError.toFixed(1)
-      + '\u00d7, rank correlation ' + validation.multiple.spearman.toFixed(2) + ', '
-      + Math.round(validation.multiple.within2x * 100) + '% within 2\u00d7. TVL alone: median error '
-      + validation.tvlOnly.medianFactorError.toFixed(1) + '\u00d7, rank correlation '
-      + validation.tvlOnly.spearman.toFixed(2) + '. The full formula (with momentum, '
-      + 'maturity and breadth): median error ' + validation.full.medianFactorError.toFixed(1)
-      + '\u00d7, rank correlation ' + validation.full.spearman.toFixed(2) + '. The multiple is a '
-      + 'weak prior, not a price forecast \u2014 the board ranks by scale and category.';
+      'Out-of-sample check on the ' + validation.heldOut + ' live-token protocols in board-eligible categories. '
+      + 'Four folds (each held out once): the fitted curve predicts a held-out market cap with median error '
+      + fourFold.loglog.medianFactorError.toFixed(1) + '\u00d7, rank correlation '
+      + fourFold.loglog.spearman.toFixed(2) + ', ' + Math.round(fourFold.loglog.within2x * 100)
+      + '% within 2\u00d7. Walk-forward (older protocols train, newer ones test, ' + walkForward.heldOut
+      + ' held out): median error ' + walkForward.loglog.medianFactorError.toFixed(1)
+      + '\u00d7, rank correlation ' + walkForward.loglog.spearman.toFixed(2) + ', '
+      + Math.round(walkForward.loglog.within2x * 100) + '% within 2\u00d7. Leave-one-out ('
+      + leaveOneOut.heldOut + ' held out one at a time): median error '
+      + leaveOneOut.loglog.medianFactorError.toFixed(1) + '\u00d7, rank correlation '
+      + leaveOneOut.loglog.spearman.toFixed(2) + ', ' + Math.round(leaveOneOut.loglog.within2x * 100)
+      + '% within 2\u00d7. TVL alone: ' + fourFold.tvlOnly.medianFactorError.toFixed(1) + '\u00d7 / '
+      + walkForward.tvlOnly.medianFactorError.toFixed(1) + '\u00d7 / '
+      + leaveOneOut.tvlOnly.medianFactorError.toFixed(1) + '\u00d7. The old category-multiple model: '
+      + fourFold.multiple.medianFactorError.toFixed(1) + '\u00d7 / '
+      + walkForward.multiple.medianFactorError.toFixed(1) + '\u00d7 / '
+      + leaveOneOut.multiple.medianFactorError.toFixed(1) + '\u00d7. Terms fitted and then '
+      + validation.termTests.map(function (t) {
+        return t.term + ' \u2014 ' + t.verdict + ' (with the term: median error '
+          + t.fourFoldMedianError.toFixed(1) + '\u00d7 / ' + t.walkForwardMedianError.toFixed(1)
+          + '\u00d7 / ' + t.looMedianError.toFixed(1) + '\u00d7; rank correlation '
+          + t.fourFoldSpearman.toFixed(2) + ' / ' + t.walkForwardSpearman.toFixed(2) + ' / '
+          + t.looSpearman.toFixed(2) + ')';
+      }).join('; ') + '. The fitted curve (slope ' + meta.fit.b.toFixed(2)
+      + ') is a weak prior, not a price forecast \u2014 the board ranks by the fitted curve, and every farm '
+      + 'plan is netted at the leave-one-out 10th percentile (' + validation.p10Factor.toFixed(3)
+      + '\u00d7 the fitted value).';
   } else {
     validationEl.textContent = 'No held-out check: this snapshot holds too few live-token protocols to split.';
   }
