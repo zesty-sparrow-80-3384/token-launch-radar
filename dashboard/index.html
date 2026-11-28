@@ -19,17 +19,19 @@
   <noscript><p class="noscript">This radar needs JavaScript: the board is rendered from the snapshot data in the page.</p></noscript>
   <section class="model" aria-labelledby="modelTitle">
     <h2 id="modelTitle">How the ranking is made</h2>
-    <p>Implied value = TVL &times; category multiple &times; momentum &times; maturity &times; breadth. The
-    category multiple is the median market-cap-to-TVL ratio of the live-token protocols in the same
-    category, computed from this snapshot &mdash; never a hardcoded list of names. Gains add half their
-    size; declines subtract nine tenths of theirs. Older protocols earn more; more chains earn a little
-    more. A protocol is said to <strong>record no token</strong>, never that it has none: its DefiLlama
-    record may simply not carry one.</p>
-    <p>Checked, not just claimed: the multiples were tested against the live-token protocols in
-    board-eligible categories. Four folds, each protocol held out once, multiples fitted on the other
-    three folds, predicted market cap = TVL &times; fitted multiple. The line below is the
-    out-of-sample result, computed from this snapshot when the page was built &mdash; with TVL alone
-    shown beside it for comparison, because a check that hides its baseline is not a check.</p>
+    <p>Implied value = 10<sup>a + b &middot; log<sub>10</sub> TVL</sup>, with a and b fitted on the
+    94 live-token protocols in board-eligible categories &mdash; the curve is computed from this
+    snapshot, never a hardcoded list of names. The fit says traded value grows much slower than TVL:
+    a protocol ten times larger is worth about two and a half times more, not ten. Growth, age,
+    breadth and category terms were each fitted and then dropped &mdash; they did not survive the
+    held-out tests below. A protocol is said to <strong>record no token</strong>, never that it has
+    none: its DefiLlama record may simply not carry one.</p>
+    <p>Checked, not just claimed: three held-out tests &mdash; four folds, walk-forward (older
+    protocols train, newer ones test), and leave-one-out. Each protocol is held out once in each
+    test. The line below is the out-of-sample result, computed from this snapshot when the page was
+    built &mdash; with TVL alone and the old category-multiple model shown beside it for comparison,
+    because a check that hides its baseline is not a check. Every farm plan ends with a verdict
+    netted at the 10th percentile of held-out predictions.</p>
     <p id="validationLine"></p>
   </section>
 
